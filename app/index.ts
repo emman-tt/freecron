@@ -6,7 +6,14 @@ import express, {
   type Response,
 } from "express";
 import "./database/db.config.js";
-import { worker, scheduler, closeInfra, scheduleQueue, NotifQueue, checkInfra } from "./infra.js";
+import {
+  worker,
+  scheduler,
+  closeInfra,
+  scheduleQueue,
+  NotifQueue,
+  checkInfra,
+} from "./infra.js";
 import {
   executionRepo,
   STALE_RUNNING_WINDOW_MS,
@@ -52,7 +59,6 @@ if (process.env.NODE_ENV !== "test") {
   boot();
 }
 
-
 async function boot(): Promise<void> {
   try {
     await checkInfra();
@@ -74,7 +80,6 @@ async function boot(): Promise<void> {
     );
     process.exit(1);
   }
-
 
   try {
     const swept = await executionRepo.markStaleRunning(

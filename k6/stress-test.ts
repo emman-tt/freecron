@@ -48,7 +48,7 @@ export default function (data: { cookie: string }) {
     JSON.stringify({
       name: `load-test-${crypto.randomUUID().split("-")[0]}`,
       cronExpression: "* * * * *",
-      httpCommand: "https://httpbin.org/delay/1",
+      httpCommand: "https://httpbin.org/",
       httpMethod: "GET",
     }),
 
