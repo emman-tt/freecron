@@ -20,13 +20,11 @@ export const reqLogger = pino({
   },
   base: { service: "request-journey" },
   transport: {
-    target: "pino-pretty",
+    target: "pino-roll",
     options: {
-      destination: "./logs/freecron.log",
-      mkdir: true,
-      colorize: true,
-      translateTime: "SYS:standard",
-      ignore: "pid,hostname",
+      file: "./logs/freecron.log",
+      size: "10m", // Rotate every 10MB
+      limit: { count: 5 }, // Keep only the last 5 files (max 50MB total)
     },
   },
 });

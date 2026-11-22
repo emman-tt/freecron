@@ -297,8 +297,6 @@ export class JobController {
 
       await this.jobService.runJobNow(jobId, req.userId, req.log);
 
-      //202 Accepted — trigger accepted, the execution is created
-      //asynchronously by the worker
       res.status(202).json({
         status: "success",
         data: true,

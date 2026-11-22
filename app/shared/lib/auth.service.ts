@@ -33,5 +33,6 @@ export const auth = betterAuth({
     cookiePrefix: "freecron",
     database: { generateId: "uuid" },
     useSecureCookies: process.env.NODE_ENV !== "test",
+
   },
 });

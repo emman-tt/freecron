@@ -18,11 +18,26 @@ export async function authMiddleware(
     }
 
     req.userId = session.user.id;
-    req.log.debug({ userId: req.userId, filename: "auth.ts", functionname: "authMiddleware" }, "user session attached");
+    req.log.debug(
+      {
+        userId: req.userId,
+        filename: "auth.ts",
+        functionname: "authMiddleware",
+      },
+      "user session attached",
+    );
     next();
   } catch (error) {
     if (error instanceof UnauthenticatedError) {
-      req.log.warn({ path: req.path, filename: "auth.ts", functionname: "authMiddleware" }, "unauthenticated request");
+      req.log.warn(
+        {
+          path: req.path,
+          filename: "auth.ts",
+          functionname: "authMiddleware",
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "unauthenticated request",
+      );
       return next(error);
     }
     req.log.error(
