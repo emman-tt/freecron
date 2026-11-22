@@ -47,15 +47,7 @@ describe("Schdular queue integration tests", () => {
     //Act
     await queue.add(queueJob);
 
-     //queue.add is fire-and-forget in scheduleJob, so give the write a moment to land in Redis instead of racing it
-    let result;
-    for (let attempt = 0; attempt < 10; attempt++) {
-      result = await queue.getQueue().getJob(queueJob.jobId);
-      if (result) {
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    const result = await queue.getQueue().getJob(queueJob.jobId);
     //Assert
     expect(result?.opts.attempts).toEqual(2);
     expect(result?.opts.removeOnComplete).toBe(true);
@@ -66,6 +58,27 @@ describe("Schdular queue integration tests", () => {
     expect(result?.data.statusCode).toBeNull();
     expect(result?.priority).toEqual(queueJob.priority);
     expect(result?.data.userId).toEqual(queueJob.userId);
+  });
+
+  it("should add a batch of jobs with one call", async () => {
+    //Arrange
+    const batch: queueDTO[] = [
+      { jobId: "cron-201", userId: "user-123", priority: 10, delay: 0 },
+      { jobId: "cron-202", userId: "user-123", priority: 10, delay: 0 },
+    ];
+
+    //Act
+    await queue.addMany(batch);
+
+    //Assert
+    const [first, second] = await Promise.all(
+      batch.map((job) => queue.getQueue().getJob(job.jobId)),
+    );
+
+    expect(first?.data.jobId).toBe("cron-201");
+    expect(second?.data.jobId).toBe("cron-202");
+    expect(first?.name).toBe("execute-job");
+    expect(second?.opts.priority).toBe(10);
   });
 
   it("should delete job from queue", async () => {

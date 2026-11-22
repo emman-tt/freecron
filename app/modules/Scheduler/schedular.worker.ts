@@ -49,7 +49,9 @@ export class ScheduleWorker {
       },
       {
         connection,
+        concurrency:50
       },
+      
     );
     this.registerEventListeners();
   }

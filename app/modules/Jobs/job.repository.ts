@@ -112,11 +112,49 @@ export class JobRespository {
       .replace(/_/g, "\\_");
   }
 
-  async findDueJobs(nowDate: Date) {
-    return await db
-      .select()
-      .from(Job)
-      .where(and(eq(Job.isActive, true), lte(Job.nextRunAt, nowDate)));
+  /**
+   * Atomically claim up to `limit` due jobs.
+   *
+   * `FOR UPDATE SKIP LOCKED` makes concurrent ticks (or multiple scheduler
+   * processes) skip rows another claimant already holds. `nextRunAt` is
+   * advanced inside the same transaction, so a claimed row cannot be selected
+   * again before its next run time is committed.
+   */
+  async claimDueJobs(
+    limit: number,
+    nowDate: Date,
+    nextRunFor: (cron: string) => Date,
+  ): Promise<{ id: number; userId: string }[]> {
+    return await db.transaction(async (tx) => {
+      const dueJobs = await tx
+        .select()
+        .from(Job)
+        .where(and(eq(Job.isActive, true), lte(Job.nextRunAt, nowDate)))
+        .orderBy(Job.nextRunAt)
+        .limit(limit)
+        .for("update", { skipLocked: true });
+
+      if (dueJobs.length === 0) {
+        return [];
+      }
+
+      const claimed = dueJobs.map((job) => ({
+        id: job.id,
+        userId: job.userId,
+        nextRunAt: nextRunFor(job.cronExpression),
+      }));
+
+      // The rows remain locked until this transaction commits, so overlapping
+      // scheduler ticks cannot pick them up while these updates are in flight.
+      for (const job of claimed) {
+        await tx
+          .update(Job)
+          .set({ lastRunAt: nowDate, nextRunAt: job.nextRunAt })
+          .where(eq(Job.id, job.id));
+      }
+
+      return claimed.map(({ id, userId }) => ({ id, userId }));
+    });
   }
 
   async toggleActive(id: number) {

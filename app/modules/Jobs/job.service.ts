@@ -77,8 +77,28 @@ export class JobService {
 
     const delayMs = this.cronManger.findDelayMs(data.cronExpression);
 
-    //Call Schedular service to schedule this new job
-    this.schedular.scheduleJob(createdJob?.id as number, userId, delayMs, log);
+    //Call Schedular service to schedule this new job. A queue failure should
+    //not fail the API request: the watchman picks the job up on its next due
+    //tick, and the error must not become an unhandled rejection.
+    try {
+      await this.schedular.scheduleJob(
+        createdJob?.id as number,
+        userId,
+        delayMs,
+        log,
+      );
+    } catch (error) {
+      log.error(
+        {
+          jobId: createdJob?.id,
+          userId: userId,
+          error: String(error),
+          filename: "job.service.ts",
+          functionname: "JobService.create",
+        },
+        "job created but scheduling failed",
+      );
+    }
 
     //Invalidate and clear  cache (single + first-page list)
     this.invalidateCache(createdJob?.id as number, userId);
@@ -283,13 +303,13 @@ export class JobService {
 
     if (!updatedJob.isActive) {
       // If paused → Unschedule or remove from queue
-      this.schedular.unscheduleJob(updatedJob.id, log);
+      await this.schedular.unscheduleJob(updatedJob.id, log);
     } else {
       // const nextRunAt = this.cronManger.findNextRun(updatedJob.cronExpression);
       const delayMs = this.cronManger.findDelayMs(updatedJob.cronExpression);
 
       // If resumed → Recalculate delay  + Schedule && add it to queue
-      this.schedular.scheduleJob(jobId, userId, delayMs, log);
+      await this.schedular.scheduleJob(jobId, userId, delayMs, log);
     }
 
     this.invalidateCache(jobId, userId);
@@ -329,7 +349,7 @@ export class JobService {
     //invalidate every cache both for one job and all jobs
     this.invalidateCache(jobId, userId);
     const deleted = (await this.jobRepo.delete(jobId)) as Job;
-    this.schedular.unscheduleJob(jobId, log);
+    await this.schedular.unscheduleJob(jobId, log);
     return this.toResponseDTO(deleted);
   }
 

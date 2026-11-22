@@ -1,7 +1,24 @@
 import { Queue } from "bullmq";
-import type { Job } from "bullmq";
+import type { Job, JobsOptions } from "bullmq";
 import type { Redis } from "ioredis";
 import type { queueDTO } from "./schedular.types.js";
+
+type QueueJobData = {
+  jobId: string;
+  userId: string;
+  executionId: null;
+  statusCode: null;
+  response: {
+    headers: null;
+    body: null;
+  };
+};
+
+type BuiltJob = {
+  name: string;
+  data: QueueJobData;
+  opts: JobsOptions;
+};
 
 export class ScheduleQueue {
   private queue;
@@ -14,11 +31,10 @@ export class ScheduleQueue {
     });
   }
 
-  async add(data: queueDTO): Promise<Job> {
-    return await this.queue.add(
-      "execute-job",
-
-      {
+  private buildJob(data: queueDTO): BuiltJob {
+    return {
+      name: "execute-job",
+      data: {
         //jobId prefix or starts with "cron" eg. "cron-5"
         jobId: data.jobId,
         userId: data.userId,
@@ -29,7 +45,7 @@ export class ScheduleQueue {
           body: null,
         },
       },
-      {
+      opts: {
         jobId: data.triggerId ?? data.jobId,
         priority: data.priority,
         delay: data.delay,
@@ -40,8 +56,27 @@ export class ScheduleQueue {
         },
         removeOnComplete: true,
         removeOnFail: true,
+        
       },
-    );
+    };
+  }
+
+  async add(data: queueDTO): Promise<Job> {
+    const job = this.buildJob(data);
+    return await this.queue.add(job.name, job.data, job.opts);
+  }
+
+  /**
+   * Enqueue a whole scheduler batch with one Redis round trip. The scheduler
+   * only calls this with a bounded batch, so this never receives an unbounded
+   * list of jobs.
+   */
+  async addMany(items: queueDTO[]): Promise<void> {
+    if (items.length === 0) {
+      return;
+    }
+
+    await this.queue.addBulk(items.map((data) => this.buildJob(data)));
   }
 
   async remove(jobId: string) {

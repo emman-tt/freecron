@@ -204,9 +204,10 @@ describe("Job repository integration test", () => {
     expect(result.every((job) => job.userId === userTwo.id)).toBe(true);
   });
 
-  it("should return only due active jobs", async () => {
+  it("should claim due active jobs atomically in bounded batches", async () => {
     const user = await createUserTest("ama");
     const now = new Date("2026-09-22T07:00:00.000Z");
+    const nextRunAt = new Date("2026-09-22T07:05:00.000Z");
     const dueJob = await jobRepo.create(
       { ...createJobEntity, name: "dueNow" },
       user.id,
@@ -246,16 +247,38 @@ describe("Job repository integration test", () => {
 
     await jobRepo.toggleActive(inactiveJob?.id as number);
 
-    const result = await jobRepo.findDueJobs(now);
+    // First claim is bounded to two rows.
+    const firstBatch = await jobRepo.claimDueJobs(2, now, () => nextRunAt);
+    expect(firstBatch).toHaveLength(2);
 
-    expect(result).toHaveLength(3);
-    expect(result.map((job) => job.id)).not.toContain(futureJob?.id);
-    expect(result.map((job) => job.id)).not.toContain(inactiveJob?.id);
-    expect(result.map((job) => job.id)).toContain(exactTimeJob?.id);
-    expect(result.map((job) => job.id)).toContain(milliEarlyJob?.id);
-    expect(result.map((job) => job.id)).toContain(dueJob?.id);
-    expect(result.map((job) => job.id)).not.toContain(milliLateJob?.id);
-    expect(result.every((job) => job.isActive && job.nextRunAt <= now)).toBe(
+    // The second claim must not return the rows already claimed.
+    const secondBatch = await jobRepo.claimDueJobs(10, now, () => nextRunAt);
+    expect(secondBatch).toHaveLength(1);
+
+    // Nothing is due once every eligible row has been claimed.
+    const thirdBatch = await jobRepo.claimDueJobs(10, now, () => nextRunAt);
+    expect(thirdBatch).toHaveLength(0);
+
+    const claimedIds = [...firstBatch, ...secondBatch].map((job) => job.id);
+    expect(claimedIds).not.toContain(futureJob?.id);
+    expect(claimedIds).not.toContain(inactiveJob?.id);
+    expect(claimedIds).not.toContain(milliLateJob?.id);
+    expect(claimedIds).toEqual(
+      expect.arrayContaining([
+        dueJob?.id,
+        exactTimeJob?.id,
+        milliEarlyJob?.id,
+      ]),
+    );
+    expect(firstBatch.every((job) => job.userId === user.id)).toBe(true);
+
+    const refreshed = await Promise.all(
+      claimedIds.map((id) => jobRepo.findById(id)),
+    );
+    expect(refreshed.every((job) => job?.nextRunAt.getTime() === nextRunAt.getTime())).toBe(
+      true,
+    );
+    expect(refreshed.every((job) => job?.lastRunAt?.getTime() === now.getTime())).toBe(
       true,
     );
   });

@@ -48,7 +48,9 @@ export const Job = drizz.pgTable("job", {
   nextRunAt: drizz.timestamp().notNull(),
   lastRunAt: drizz.timestamp(),
   ...timestamps,
-});
+}, (table) => [
+  drizz.index("job_due_idx").on(table.isActive, table.nextRunAt),
+]);
 
 export const Execution = drizz.pgTable("execution", {
   id: drizz.serial().primaryKey(),

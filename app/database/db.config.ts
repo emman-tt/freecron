@@ -6,6 +6,8 @@ const connectionString = process.env.DATABASE_URL;
 const client = postgres(connectionString, {
   max: 20,
   idle_timeout: 20,
+  connect_timeout: 5,
+  max_lifetime: 60 * 30,
 });
 const db = drizzle({ client });
 

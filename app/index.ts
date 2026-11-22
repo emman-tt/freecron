@@ -114,7 +114,7 @@ async function boot(): Promise<void> {
   });
 
   //Watchman sweeps for due jobs
-  scheduler.findDueJobs();
+  scheduler.startWatchman();
 
   //Prometheus guage
   //It runs every 15 seconds to find total counts in queue

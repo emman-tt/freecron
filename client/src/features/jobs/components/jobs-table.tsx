@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { Play, Pause, Pencil, Trash2 } from "lucide-react";
 import type { Job } from "../api/job.types";
 import type { PaginationMeta } from "../../../shared/api/http";
+import { pageList } from "../../../shared/lib/pagination";
 import { Toggle } from "../../../shared/ui/Toggle";
 
 export function JobsTable({
@@ -27,6 +28,13 @@ export function JobsTable({
   onDelete: (job: Job) => void;
   onPage: (page: number) => void;
 }) {
+  const pageStart =
+    meta && jobs.length > 0 ? (meta.page - 1) * meta.limit + 1 : 0;
+  const pageEnd =
+    meta && jobs.length > 0
+      ? (meta.page - 1) * meta.limit + jobs.length
+      : 0;
+
   return (
     <div className="rounded-card bg-card p-4">
       <table className="w-full table-fixed text-left">
@@ -118,27 +126,69 @@ export function JobsTable({
         <p className="p-3 text-[13px] text-muted">No jobs match — try clearing the filters.</p>
       )}
       {meta && meta.totalPages > 1 && (
-        <div className="flex items-center justify-between p-3.5 text-[12px]">
-          <span className="text-muted">
-            Showing {(meta.page - 1) * meta.limit + 1}-
-            {(meta.page - 1) * meta.limit + jobs.length} of {meta.total}
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 text-[12px]">
+          <span className="whitespace-nowrap text-muted">
+            Showing {pageStart}–{pageEnd} of {meta.total}
           </span>
-          {/*Design foot: ‹ 1 2 3 4 › numbered pages*/}
-          <div className="flex items-center gap-2 font-bold text-[#0a0a0a]">
-            <button disabled={!meta.hasPrev} onClick={() => onPage(meta.page - 1)}>
+          {/*Windowed page list — rendering every page overflows on large totals*/}
+          <div className="flex flex-wrap items-center justify-end gap-2 font-bold text-[#0a0a0a]">
+            <button
+              type="button"
+              aria-label="First page"
+              disabled={!meta.hasPrev}
+              onClick={() => onPage(1)}
+              className="px-0.5 disabled:opacity-30"
+            >
+              ‹‹
+            </button>
+            <button
+              type="button"
+              aria-label="Previous page"
+              disabled={!meta.hasPrev}
+              onClick={() => onPage(meta.page - 1)}
+              className="px-0.5 disabled:opacity-30"
+            >
               ‹
             </button>
-            {Array.from({ length: meta.totalPages }, (_, i) => i + 1).map((p) => (
-              <button
-                key={p}
-                onClick={() => onPage(p)}
-                className={p === meta.page ? "underline" : "text-muted"}
-              >
-                {p}
-              </button>
-            ))}
-            <button disabled={!meta.hasNext} onClick={() => onPage(meta.page + 1)}>
+            {pageList(meta.page, meta.totalPages).map((p, i) =>
+              p === "…" ? (
+                <span key={`ellipsis-${i}`} className="text-muted">
+                  …
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  key={p}
+                  aria-label={`Page ${p}`}
+                  aria-current={p === meta.page ? "page" : undefined}
+                  onClick={() => onPage(p)}
+                  className={
+                    p === meta.page
+                      ? "px-0.5 underline"
+                      : "px-0.5 text-muted hover:text-ink"
+                  }
+                >
+                  {p}
+                </button>
+              ),
+            )}
+            <button
+              type="button"
+              aria-label="Next page"
+              disabled={!meta.hasNext}
+              onClick={() => onPage(meta.page + 1)}
+              className="px-0.5 disabled:opacity-30"
+            >
               ›
+            </button>
+            <button
+              type="button"
+              aria-label="Last page"
+              disabled={!meta.hasNext}
+              onClick={() => onPage(meta.totalPages)}
+              className="px-0.5 disabled:opacity-30"
+            >
+              ››
             </button>
           </div>
         </div>

@@ -12,6 +12,7 @@ import type { Job } from "../../jobs/api/job.types";
 import type { PaginationMeta } from "../../../shared/api/http";
 import { useRunNow } from "../../jobs/hooks/job.hooks";
 import { headerEntries, headerValue } from "../../../shared/lib/headers";
+import { pageList } from "../../../shared/lib/pagination";
 
 const STATUS_TEXT: Record<number, string> = {
   200: "OK",
@@ -61,22 +62,6 @@ function statusClass(run: Execution): string {
   if (run.status === "success") return "text-success-strong";
   if (run.status === "running") return "text-warning";
   return "text-danger";
-}
-
-function pageList(page: number, total: number): Array<number | "…"> {
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
-  const wanted = new Set(
-    [1, 2, 3, page - 1, page, page + 1, total].filter((p) => p >= 1 && p <= total),
-  );
-  const sorted = [...wanted].sort((a, b) => a - b);
-  const out: Array<number | "…"> = [];
-  let prev = 0;
-  for (const p of sorted) {
-    if (p - prev > 1) out.push("…");
-    out.push(p);
-    prev = p;
-  }
-  return out;
 }
 
 function requestPath(url: string): string {

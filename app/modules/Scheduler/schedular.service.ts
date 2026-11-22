@@ -4,15 +4,34 @@ import cron, { type ScheduledTask } from "node-cron";
 import type { CronService } from "../../shared/lib/cron.service.js";
 import { JobRespository } from "../Jobs/job.repository.js";
 import type { Logger } from "pino";
-import {
-  workerLogger as logger,
-  watchManLogger,
-} from "../../shared/lib/logger.service.js";
+import { watchManLogger } from "../../shared/lib/logger.service.js";
+
+function positiveInt(value: string | undefined, fallback: number) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+// A tick claims at most this many rows at a time. The limit is what keeps
+// memory bounded when thousands of jobs are due at once.
+const SCHEDULER_BATCH_SIZE = positiveInt(
+  process.env.SCHEDULER_BATCH_SIZE,
+  500,
+);
+
+// How long one tick may keep claiming batches before yielding to the next
+// scheduled run. The tick is single-flight, so this is a work budget, not a
+// concurrency limit.
+const SCHEDULER_TICK_BUDGET_MS = positiveInt(
+  process.env.SCHEDULER_TICK_BUDGET_MS,
+  10_000,
+);
+
 export class SchedularService {
   private queue: ScheduleQueue;
   private cronManager: CronService;
   private jobRepo: JobRespository;
   private watchman?: ScheduledTask | undefined;
+  private ticking = false;
   constructor(
     queue: ScheduleQueue,
     cronManager: CronService,
@@ -23,7 +42,12 @@ export class SchedularService {
     this.jobRepo = jobRepo;
   }
 
-  scheduleJob(jobId: number, userId: string, delay: number, log: Logger) {
+  async scheduleJob(
+    jobId: number,
+    userId: string,
+    delay: number,
+    log: Logger,
+  ) {
     //Queue and schedule jobs with delays in the bull
     const id = `cron-${jobId}`;
     const queueEntity: queueDTO = {
@@ -32,7 +56,7 @@ export class SchedularService {
       priority: 10,
       delay: delay,
     };
-    this.queue.add(queueEntity);
+    await this.queue.add(queueEntity);
 
     //Log job scheduled
     log.info(
@@ -49,9 +73,9 @@ export class SchedularService {
     );
   }
 
-  unscheduleJob(jobId: number, log: Logger) {
+  async unscheduleJob(jobId: number, log: Logger) {
     const id = `cron-${jobId}`;
-    this.queue.remove(id);
+    await this.queue.remove(id);
 
     //Log job unscheduled
     log.info(
@@ -76,7 +100,7 @@ export class SchedularService {
       delay: 0,
       triggerId,
     };
-    this.queue.add(queueEntity);
+    await this.queue.add(queueEntity);
     //Log job scheduled now
     log.info(
       {
@@ -92,49 +116,87 @@ export class SchedularService {
     );
   }
 
-  async findDueJobs() {
-    this.watchman = cron.schedule("* * * * * *", async () => {
-      //Logger base
-      const log = watchManLogger;
+  async startWatchman() {
+    if (this.watchman) {
+      return;
+    }
 
-      //Cron runs every minute to find due jobs
-      const startMs = Date.now();
-      const fetchedJobs = await this.jobRepo.findDueJobs(new Date());
-      const queryDuration = Date.now() - startMs;
-
-      //Log when due jobs query slows ( > 100ms)
-      if (queryDuration > 100) {
-        log.warn(
+    this.watchman = cron.schedule("* * * * *", async () => {
+      if (this.ticking) {
+        watchManLogger.warn(
           {
-            count: fetchedJobs.length,
-            queryDuration: queryDuration,
             filename: "schedular.service.ts",
-            functionname: "findDueJobs.tick",
+            functionname: "SchedularService.startWatchman",
           },
-          "due jobs query is slow",
+          "scheduler tick skipped: previous tick still running",
         );
+        return;
       }
 
-      if (fetchedJobs.length > 0) {
-        log.debug(
+      this.ticking = true;
+      const startedAt = Date.now();
+      let scheduled = 0;
+      let batches = 0;
+
+      try {
+        // Claim in bounded batches. The loop stops when there is nothing due,
+        // the last batch was partial, or the tick's time budget is exhausted.
+        while (Date.now() - startedAt < SCHEDULER_TICK_BUDGET_MS) {
+          const batch = await this.jobRepo.claimDueJobs(
+            SCHEDULER_BATCH_SIZE,
+            new Date(),
+            (cronExpression) => this.cronManager.findNextRun(cronExpression),
+          );
+
+          if (batch.length === 0) {
+            break;
+          }
+
+          await this.queue.addMany(
+            batch.map((job) => ({
+              jobId: `cron-${job.id}`,
+              userId: job.userId,
+              priority: 10,
+              delay: 0,
+            })),
+          );
+
+          scheduled += batch.length;
+          batches += 1;
+
+          if (batch.length < SCHEDULER_BATCH_SIZE) {
+            break;
+          }
+        }
+
+        if (scheduled > 0) {
+          watchManLogger.info(
+            {
+              scheduled: scheduled,
+              batches: batches,
+              durationMs: Date.now() - startedAt,
+              filename: "schedular.service.ts",
+              functionname: "SchedularService.startWatchman",
+            },
+            "scheduler tick complete",
+          );
+        }
+      } catch (error) {
+        // A rejected tick must never become an unhandledRejection: the process
+        // treats those as fatal and shuts the server down.
+        watchManLogger.error(
           {
-            count: fetchedJobs.length,
-            queryDuration: queryDuration,
+            error: String(error),
+            scheduled: scheduled,
+            batches: batches,
+            durationMs: Date.now() - startedAt,
             filename: "schedular.service.ts",
-            functionname: "findDueJobs.tick",
+            functionname: "SchedularService.startWatchman",
           },
-          "due jobs found",
+          "scheduler tick failed",
         );
-      }
-
-      for (const each of fetchedJobs) {
-        //The next run at of each job fetched gets calculated and saved in db to avoid double queuing the next minute
-        const nextRunAt = this.cronManager.findNextRun(each.cronExpression);
-
-        await this.jobRepo.updateRunTimes(each.id, new Date(), nextRunAt);
-
-        //Queue these unqueued jobs in the broker
-        this.scheduleJob(each.id, each.userId, 0, log);
+      } finally {
+        this.ticking = false;
       }
     });
   }
