@@ -1,0 +1,47 @@
+// 1. Discover all running Docker containers
+discovery.docker "containers" {
+    host = "unix:///var/run/docker.sock"
+}
+
+// 2. Clean up the container name (removes the leading slash)
+discovery.relabel "containers" {
+    targets = discovery.docker.containers.targets
+    rule {
+        source_labels = ["__meta_docker_container_name"]
+        regex         = "/(.*)"
+        target_label  = "container"
+    }
+}
+
+// 3. Read logs from the containers and forward them
+loki.source.docker "containers" {
+    host          = "unix:///var/run/docker.sock"
+    targets       = discovery.docker.containers.targets
+    relabel_rules = discovery.relabel.containers.rules
+    forward_to    = [loki.write.local.receiver]
+}
+
+// 4. Read FreeCron's own log files (the app runs on the host, not in Docker).
+// Old rotated logs were archived out of this glob, so new files can be read
+// from the start without replaying the previous load-test backlog.
+local.file_match "applogs" {
+    path_targets = [{
+        __path__     = "/var/log/freecron/freecron*.log",
+        container    = "freecron-app",
+        service_name = "freecron-app",
+        job          = "freecron",
+    }]
+    sync_period = "5s"
+}
+
+loki.source.file "applogs" {
+    targets    = local.file_match.applogs.targets
+    forward_to = [loki.write.local.receiver]
+}
+
+// 5. Send the logs to Loki
+loki.write "local" {
+    endpoint {
+        url = "http://loki:3100/loki/api/v1/push"
+    }
+}

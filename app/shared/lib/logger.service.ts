@@ -1,99 +1,37 @@
 import pino from "pino";
-import fs from "fs";
-import path from "path";
 
-const logFile = path.join(process.cwd(), "logs", "freecron.log");
-const logStream = fs.createWriteStream(logFile, { flags: "a" });
+const level = process.env.NODE_ENV === "development" ? "info" : "debug";
 
-export const reqLogger = pino({
-  level: process.env.NODE_ENV === "development" ? "info" : "debug",
-  redact: {
-    paths: [
-      "req.headers.authorization",
-      "req.headers.cookie",
-      "password",
-      "token",
-      "apiKey",
-      "creditCard",
-    ],
-    censor: "[REDACTED]",
-  },
-  base: { service: "request-journey" },
+const redact = {
+  paths: [
+    "req.headers.authorization",
+    "req.headers.cookie",
+    "password",
+    "token",
+    "apiKey",
+    "creditCard",
+  ],
+  censor: "[REDACTED]",
+};
+
+// One pino-roll destination shared by every service logger. Previously each
+// logger created its own pino-roll transport for the same file, which raced
+// during rotation and could stop writing entirely.
+const rootLogger = pino({
+  level,
+  redact,
+  base: null,
   transport: {
     target: "pino-roll",
     options: {
       file: "./logs/freecron.log",
-      size: "10m", // Rotate every 10MB
-      limit: { count: 5 }, // Keep only the last 5 files (max 50MB total)
+      size: "10m",
+      limit: { count: 5 },
     },
   },
 });
-export const workerLogger = pino({
-  level: process.env.NODE_ENV === "development" ? "info" : "debug",
-  redact: {
-    paths: [
-      "req.headers.authorization",
-      "req.headers.cookie",
-      "password",
-      "token",
-      "apiKey",
-      "creditCard",
-    ],
-    censor: "[REDACTED]",
-  },
-  transport: {
-    target: "pino-roll",
-    options: {
-      file: "./logs/freecron.log",
-      size: "10m", // Rotate every 10MB
-      limit: { count: 5 }, // Keep only the last 5 files (max 50MB total)
-    },
-  },
-  base: { service: "worker-journey" },
-});
-export const watchManLogger = pino({
-  level: process.env.NODE_ENV === "development" ? "info" : "debug",
-  redact: {
-    paths: [
-      "req.headers.authorization",
-      "req.headers.cookie",
-      "password",
-      "token",
-      "apiKey",
-      "creditCard",
-    ],
-    censor: "[REDACTED]",
-  },
-  transport: {
-    target: "pino-roll",
-    options: {
-      file: "./logs/freecron.log",
-      size: "10m", // Rotate every 10MB
-      limit: { count: 5 }, // Keep only the last 5 files (max 50MB total)
-    },
-  },
-  base: { service: "schedule-watchman" },
-});
-export const infraLogger = pino({
-  level: process.env.NODE_ENV === "development" ? "info" : "debug",
-  redact: {
-    paths: [
-      "req.headers.authorization",
-      "req.headers.cookie",
-      "password",
-      "token",
-      "apiKey",
-      "creditCard",
-    ],
-    censor: "[REDACTED]",
-  },
-  transport: {
-    target: "pino-roll",
-    options: {
-      file: "./logs/freecron.log",
-      size: "10m", // Rotate every 10MB
-      limit: { count: 5 }, // Keep only the last 5 files (max 50MB total)
-    },
-  },
-  base: { service: "infra-journey" },
-});
+
+export const reqLogger = rootLogger.child({ service: "request-journey" });
+export const workerLogger = rootLogger.child({ service: "worker-journey" });
+export const watchManLogger = rootLogger.child({ service: "schedule-watchman" });
+export const infraLogger = rootLogger.child({ service: "infra-journey" });
