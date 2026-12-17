@@ -4,6 +4,8 @@ Cron-job monitoring platform: users define HTTP jobs on cron schedules, a worker
 
 **Stack:** TypeScript (ESM, `verbatimModuleSyntax`-style `.js` import specifiers), Express 5, better-auth + Drizzle ORM + Postgres, BullMQ + ioredis, pino, Jest 30 (ts-jest ESM). Node ≥ 26 (top-level cron-parser/better-auth behavior validated there). Client: React 19 + Vite 8 + TanStack Query 5 + Tailwind 4 — see `client/README.md`.
 
+**New here?** Read [NOTES.md](NOTES.md) for the comprehensive architecture, scheduling, API, observability, load-testing, operations, and known-gaps handover notes.
+
 ## Layout
 
 ```
@@ -26,11 +28,12 @@ app/
 └── database/           # db.schema.ts (drizzle), db.config.ts (client + closeDb)
 client/                 # React + Vite SPA — see client/README.md
 docs/                   # decision record (docs/decisions.md) + testing reference (docs/testing.md)
+NOTES.md                # comprehensive handover/operations notes
 ```
 
 ## Logging
 
-pino everywhere, zero `console.*` in `app/`. Four roots: `reqLogger` (`request-journey`), `workerLogger` (`worker-journey`), `watchManLogger` (`schedule-watchman`), `infraLogger` (`infra-journey`). Every call site carries explicit `filename` (bare basename) and `functionname` fields — D-1 in `docs/decisions.md`.
+pino everywhere, zero `console.*` in `app/`. One shared root logger writes to `./logs/freecron.log` through a single `pino-roll` transport (`10m` rotation, 5 files), with four child service loggers: `reqLogger` (`request-journey`), `workerLogger` (`worker-journey`), `watchManLogger` (`schedule-watchman`), `infraLogger` (`infra-journey`). Every call site carries explicit `filename` (bare basename) and `functionname` fields — D-1 in `docs/decisions.md`. Alloy tails the active log files into Loki (`{container="freecron-app"}`); see [NOTES.md](NOTES.md) for the full Loki/Grafana/Alloy setup.
 
 ## Metrics
 
